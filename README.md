@@ -54,12 +54,15 @@ cd xfce4-brightness-plugin
 ./install.sh
 ```
 
-Run the script as your normal user, inside your XFCE session. It asks for `sudo` when needed, and it:
+Run the script as your normal user. It asks for `sudo` when needed, and it:
 
 1. builds the plugin and installs `ddcutil`,
 2. loads the `i2c-dev` kernel module and applies the device permissions,
-3. adds the icon to panel 1, next to the clock, and restarts the panel,
-4. checks that each monitor answers.
+3. checks that each monitor answers.
+
+Then add the icon where you want it: right-click a panel, choose *Panel → Add New Items…*, and add **Brightness**. To move it later, right-click the icon and choose *Move*.
+
+To update, run `git pull` and `./install.sh` again. The icon and its settings stay, and the panel restarts to load the new version.
 
 A line such as `VCP 10 C 100 100` in the final check means that the monitor can be controlled.
 
@@ -72,18 +75,19 @@ make
 sudo install -Dm755 libbrightness.so "$(pkg-config --variable=libdir libxfce4panel-2.0)/xfce4/panel/plugins/libbrightness.so"
 sudo install -Dm644 brightness.desktop /usr/share/xfce4/panel/plugins/brightness.desktop
 sudo modprobe i2c-dev
-xfce4-panel -r
 ```
 
-Then add **Brightness** in *Panel Preferences → Items*. Your user needs read and write access to `/dev/i2c-*`, and `i2c-dev` has to be loaded at boot. The `ddcutil` package of your distribution may already take care of both.
+Then add the icon as described above. Your user needs read and write access to `/dev/i2c-*`, and `i2c-dev` has to be loaded at boot. The `ddcutil` package of your distribution may already take care of both.
 
 ### Uninstall
+
+Right-click the icon and choose *Remove*, which also deletes its settings. Then:
 
 ```bash
 ./install.sh --remove
 ```
 
-This removes the plugin and its settings. `ddcutil` stays installed.
+`ddcutil` stays installed.
 
 ## Usage
 
