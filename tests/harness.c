@@ -111,6 +111,31 @@ scroll (GtkWidget *b, GdkScrollDirection dir)
   gdk_event_free (e);
 }
 
+static void
+leave (GtkWidget *b)
+{
+  GdkEvent *e = gdk_event_new (GDK_LEAVE_NOTIFY);
+  e->crossing.window = g_object_ref (gtk_widget_get_window (b));
+  gtk_widget_event (b, e);
+  gdk_event_free (e);
+}
+
+/* The level shown while scrolling, or NULL while it is hidden. */
+static GtkWidget *
+osd (void)
+{
+  for (GList *l = gtk_window_list_toplevels (); l != NULL; l = l->next)
+    if (g_strcmp0 (gtk_window_get_title (l->data), "Brightness level") == 0 && gtk_widget_get_visible (l->data))
+      return l->data;
+  return NULL;
+}
+
+static const gchar *
+osd_text (void)
+{
+  return osd () != NULL ? gtk_label_get_text (all (osd (), GTK_TYPE_LABEL)->data) : NULL;
+}
+
 static GtkWidget *
 popup (void)
 {
@@ -201,6 +226,39 @@ main (int argc, char **argv)
   click (b);
   wait_ms (300);
   check ("a second click closes the popup", !gtk_widget_get_visible (p));
+
+  check ("no level before scrolling", osd () == NULL);
+  scroll (b, GDK_SCROLL_UP);
+  check ("scrolling shows the new level at once", !g_strcmp0 (osd_text (), "Monitor 1: 70%\nMonitor 2: 70%"));
+  scroll (b, GDK_SCROLL_DOWN);
+  scroll (b, GDK_SCROLL_DOWN);
+  check ("the level follows every step", !g_strcmp0 (osd_text (), "Monitor 1: 60%\nMonitor 2: 60%"));
+  wait_ms (1000);
+  check ("the level is still right after the write", !g_strcmp0 (osd_text (), "Monitor 1: 60%\nMonitor 2: 60%") && bus (6) == 60 && bus (11) == 60);
+  if (osd () != NULL)
+    {
+      gint bx, by, ox, oy;
+      gdk_window_get_origin (gtk_widget_get_window (b), &bx, &by);
+      gtk_window_get_position (GTK_WINDOW (osd ()), &ox, &oy);
+      g_print ("icon at %d,%d, level at %d,%d\n", bx, by, ox, oy);
+      snapshot (osd (), "level.png");
+    }
+  check ("no normal tooltip on top of the level", !gtk_widget_get_has_tooltip (b));
+  wait_ms (1000);
+  check ("the level hides by itself", osd () == NULL);
+  scroll (b, GDK_SCROLL_UP);
+  leave (b);
+  check ("leaving the icon hides the level and restores the tooltip", osd () == NULL && gtk_widget_get_has_tooltip (b));
+  wait_ms (1000);
+  gtk_toggle_button_set_active (checks->data, FALSE);
+  gtk_range_set_value (s1, 30);
+  wait_ms (1000);
+  scroll (b, GDK_SCROLL_UP);
+  check ("different levels get one line each", !g_strcmp0 (osd_text (), "Monitor 1: 35%\nMonitor 2: 70%"));
+  wait_ms (200);
+  if (osd () != NULL)
+    snapshot (osd (), "level-two.png");
+  wait_ms (1000);
   gtk_switch_set_active (GTK_SWITCH (sw), TRUE);
   g_signal_emit_by_name (plugin, "free-data");
   check ("removing the plugin restores the colours", blue () > 0.99);
