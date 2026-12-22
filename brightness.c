@@ -119,37 +119,98 @@ edid_model (const gchar *sysdir)
   return NULL;
 }
 
-/* Find the kernel connector for an XRandR output, to get its I2C bus and name. */
+/* Property of an XRandR output with at least n items, or NULL. Free it with XFree(). */
+static guchar *
+output_property (Display *dpy, RROutput output, const gchar *name, gint format, gulong n)
+{
+  Atom atom = XInternAtom (dpy, name, True), type;
+  guchar *data = NULL;
+  gulong items = 0, rest;
+  gint fmt = 0;
+
+  if (atom == None || XRRGetOutputProperty (dpy, output, atom, 0, 32, False, False, AnyPropertyType,
+                                            &type, &fmt, &items, &rest, &data) != Success)
+    return NULL;
+  if (fmt == format && items >= n)
+    return data;
+  if (data != NULL)
+    XFree (data);
+  return NULL;
+}
+
+/* An id is unique only within one graphics card, so compare the EDID too. */
+static gboolean
+connector_has_id (const gchar *path, glong id, const guchar *edid)
+{
+  g_autofree gchar *id_file = g_build_filename (path, "connector_id", NULL);
+  g_autofree gchar *edid_file = g_build_filename (path, "edid", NULL);
+  g_autofree gchar *text = NULL, *raw = NULL;
+  gsize len = 0;
+
+  if (!g_file_get_contents (id_file, &text, NULL, NULL) || atol (text) != id)
+    return FALSE;
+  return edid == NULL || (g_file_get_contents (edid_file, &raw, &len, NULL)
+                          && len >= 128 && memcmp (raw, edid, 128) == 0);
+}
+
+static gchar *
+without_dashes (const gchar *s)
+{
+  g_auto (GStrv) parts = g_strsplit (s, "-", -1);
+  return g_strjoinv (NULL, parts);
+}
+
+/* The kernel says HDMI-A-1. Xorg says HDMI-1, or HDMI1 with the old Intel driver. */
+static gboolean
+connector_has_name (const gchar *kernel, const gchar *xorg)
+{
+  g_autofree gchar *a = NULL, *b = without_dashes (xorg);
+  if (g_str_has_prefix (kernel, "HDMI-A-"))
+    a = g_strconcat ("HDMI", kernel + 7, NULL);
+  else
+    a = without_dashes (kernel);
+  return strcmp (a, b) == 0;
+}
+
+/* Find the kernel connector for an XRandR output, to get its I2C bus and name.
+ * First by id: the AMD drivers count from 0 and say DisplayPort-0 for DP-1. Then by name. */
 static void
-monitor_lookup (Monitor *m)
+monitor_lookup (Monitor *m, Display *dpy, RROutput output)
 {
   const gchar *root = "/sys/class/drm";
   GDir *dir = g_dir_open (root, 0, NULL);
   const gchar *entry;
+  guchar *id, *edid;
 
   m->bus = -1;
   if (dir == NULL)
     return;
-  while (m->bus < 0 && (entry = g_dir_read_name (dir)) != NULL)
+  id = output_property (dpy, output, "CONNECTOR_ID", 32, 1);
+  edid = output_property (dpy, output, "EDID", 8, 128);
+  for (gint by_id = id != NULL; by_id >= 0 && m->bus < 0; by_id--)
     {
-      const gchar *dash = strchr (entry, '-');
-      if (!g_str_has_prefix (entry, "card") || dash == NULL)
-        continue;
+      g_dir_rewind (dir);
+      while (m->bus < 0 && (entry = g_dir_read_name (dir)) != NULL)
+        {
+          const gchar *dash = strchr (entry, '-');
+          g_autofree gchar *path = g_build_filename (root, entry, NULL);
+          if (!g_str_has_prefix (entry, "card") || dash == NULL)
+            continue;
+          if (by_id ? !connector_has_id (path, *(glong *) id, edid) : !connector_has_name (dash + 1, m->connector))
+            continue;
 
-      /* The kernel says HDMI-A-1 where Xorg says HDMI-1. */
-      g_autofree gchar *name = g_str_has_prefix (dash + 1, "HDMI-A-")
-        ? g_strconcat ("HDMI-", dash + 8, NULL) : g_strdup (dash + 1);
-      if (strcmp (name, m->connector) != 0)
-        continue;
-
-      g_autofree gchar *path = g_build_filename (root, entry, NULL);
-      g_autofree gchar *ddc = g_build_filename (path, "ddc", NULL);
-      g_autofree gchar *link = g_file_read_link (ddc, NULL);
-      if (link != NULL)
-        m->bus = bus_number (link);
-      g_free (m->model);
-      m->model = edid_model (path);
+          g_autofree gchar *ddc = g_build_filename (path, "ddc", NULL);
+          g_autofree gchar *link = g_file_read_link (ddc, NULL);
+          if (link != NULL)
+            m->bus = bus_number (link);
+          g_free (m->model);
+          m->model = edid_model (path);
+        }
     }
+  if (id != NULL)
+    XFree (id);
+  if (edid != NULL)
+    XFree (edid);
   g_dir_close (dir);
 }
 
@@ -186,7 +247,7 @@ monitors_scan (Plugin *p)
           m->max = 100;
           if (crtc != NULL)
             XRRFreeCrtcInfo (crtc);
-          monitor_lookup (m);
+          monitor_lookup (m, dpy, res->outputs[i]);
           list = g_list_insert_sorted (list, m, monitor_cmp);
         }
       XRRFreeOutputInfo (out);

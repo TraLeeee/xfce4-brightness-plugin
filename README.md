@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="https://archlinux.org/"><img src="https://img.shields.io/badge/Tested%20on-Arch%20Linux-1793D1?style=for-the-badge&amp;logo=archlinux&amp;logoColor=white" alt="Tested on Arch Linux"></a>
+  <a href="https://www.debian.org/"><img src="https://img.shields.io/badge/Tested%20on-Debian%2013-A81D33?style=for-the-badge&amp;logo=debian&amp;logoColor=white" alt="Tested on Debian 13"></a>
 </p>
 
 XFCE can dim a laptop panel, but it has no slider for external monitors and no built-in night light. This plugin adds both, in a popup that opens from the panel like the calendar does.
@@ -46,7 +47,7 @@ Wayland is not supported.
 
 ## Installation
 
-### Arch Linux
+### Arch Linux and Debian
 
 ```bash
 git clone https://github.com/TraLeeee/xfce4-brightness-plugin.git
@@ -56,13 +57,15 @@ cd xfce4-brightness-plugin
 
 Run the script as your normal user. It asks for `sudo` when needed, and it:
 
-1. builds the plugin and installs `ddcutil`,
+1. installs `ddcutil` and, on Debian, the build packages, then builds the plugin,
 2. loads the `i2c-dev` kernel module and applies the device permissions,
 3. checks that each monitor answers.
 
 Then add the icon where you want it: right-click a panel, choose *Panel → Add New Items…*, and add **Brightness**. To move it later, right-click the icon and choose *Move*.
 
 To update, run `git pull` and `./install.sh` again. The icon and its settings stay, and the panel restarts to load the new version.
+
+On Debian your user needs `sudo`, which the Debian installer sets up only if you leave the root password empty.
 
 A line such as `VCP 10 C 100 100` in the final check means that the monitor can be controlled.
 
@@ -148,7 +151,7 @@ Run `./install.sh` again to rebuild the plugin for the new panel version.
 
 ## How it works
 
-- **Brightness:** the plugin finds the I²C bus of each output in `/sys/class/drm`, then reads and writes VCP feature `0x10` with `ddcutil`. It runs at most one command per monitor at a time.
+- **Brightness:** the plugin finds the I²C bus of each output in `/sys/class/drm`, by connector id or else by name, then reads and writes VCP feature `0x10` with `ddcutil`. It runs at most one command per monitor at a time.
 - **Night light:** the colour temperature is converted to a gamma ramp and set on every active output with XRandR. It is set again every 30 seconds and after a monitor change, because a mode change can reset it.
 
 The plugin runs in its own process, so a crash does not take the panel down.
@@ -166,7 +169,7 @@ The tests load the plugin into a normal window and use a fake `ddcutil`, so your
 |---|---|
 | `brightness.c` | The plugin |
 | `brightness.desktop` | Plugin entry for the panel |
-| `install.sh` | Installer and uninstaller for Arch Linux |
+| `install.sh` | Installer and uninstaller for Arch Linux and Debian |
 | `tests/` | Test harness and fake `ddcutil` |
 
 Bug reports and pull requests are welcome. For a monitor problem, please include the output of `ddcutil detect`, with serial numbers removed.
