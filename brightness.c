@@ -19,6 +19,7 @@
 #define MAX_K 6000
 #define RAMP_MIN 30      /* fade length at both ends of the schedule, in minutes */
 #define SCROLL_STEP 5
+#define OSD_MS 1500      /* how long the level stays visible after the last scroll step */
 
 typedef struct _Plugin Plugin;
 
@@ -40,6 +41,8 @@ struct _Plugin {
   XfcePanelPlugin *panel;
   XfconfChannel *conf;
   GtkWidget *button, *icon, *window, *monitor_box;
+  GtkTooltip *osd_tip;   /* owns osd, its window */
+  GtkWidget *osd;
   GtkWidget *night_switch, *night_info, *warmth, *sched_check, *from, *to, *sched_row;
   GList *monitors;
   GCancellable *cancel;
@@ -47,7 +50,8 @@ struct _Plugin {
   gint temp, from_min, to_min;
   gint applied_k;        /* last gamma temperature set by us */
   gboolean preview, updating;
-  guint tick_id, preview_id, rescan_id;
+  gboolean scrolled;     /* the pointer has scrolled on the icon and is still there */
+  guint tick_id, preview_id, rescan_id, osd_id;
   gulong screen_handler;
   GdkScreen *screen;
 };
@@ -192,12 +196,46 @@ monitors_scan (Plugin *p)
   return list;
 }
 
+/* The percentage to show: the wanted one while it is still being written. -1: unknown. */
+static gint
+monitor_level (const Monitor *m)
+{
+  return m->target >= 0 ? m->target : m->value;
+}
+
+/* One line per monitor. The name is left out only if there is a single monitor. */
 static void
-tooltip_update (Plugin *p)
+osd_update (Plugin *p)
 {
   GString *s = g_string_new (NULL);
   gint n = 1;
 
+  for (GList *l = p->monitors; l != NULL; l = l->next, n++)
+    {
+      gint level = monitor_level (l->data);
+      if (p->monitors->next != NULL)
+        g_string_append_printf (s, "%sMonitor %d: ", n > 1 ? "\n" : "", n);
+      if (level >= 0)
+        g_string_append_printf (s, "%d%%", level);
+      else
+        g_string_append (s, "unknown");
+    }
+  gtk_tooltip_set_text (p->osd_tip, s->str);
+  g_string_free (s, TRUE);
+}
+
+static void
+tooltip_update (Plugin *p)
+{
+  GString *s;
+  gint n = 1;
+
+  if (p->osd != NULL && gtk_widget_get_visible (p->osd))
+    osd_update (p);
+  /* Setting the text can make GTK show the tooltip, right on top of the level. */
+  if (p->scrolled)
+    return;
+  s = g_string_new (NULL);
   for (GList *l = p->monitors; l != NULL; l = l->next, n++)
     {
       Monitor *m = l->data;
@@ -686,6 +724,81 @@ time_new (Plugin *p, gint minutes)
   return w;
 }
 
+/* ---------- level shown while scrolling ---------- */
+
+static void
+osd_hide (Plugin *p)
+{
+  if (p->osd_id != 0)
+    g_source_remove (p->osd_id);
+  p->osd_id = 0;
+  if (p->osd != NULL)
+    gtk_widget_hide (p->osd);
+}
+
+static gboolean
+osd_timeout (gpointer data)
+{
+  Plugin *p = data;
+  p->osd_id = 0;
+  osd_hide (p);
+  return G_SOURCE_REMOVE;
+}
+
+/* GTK hides the tooltip of a widget on every scroll event. So use a tooltip of our own,
+ * that GTK does not know about. Its window is a real tooltip window, so it looks right in
+ * any theme. There is no getter for that window: ask a widget inside it. */
+static void
+osd_build (Plugin *p)
+{
+  GtkWidget *probe = gtk_label_new (NULL);
+
+  p->osd_tip = g_object_new (GTK_TYPE_TOOLTIP, NULL);
+  gtk_tooltip_set_custom (p->osd_tip, probe);
+  p->osd = gtk_widget_get_toplevel (probe);
+  gtk_tooltip_set_custom (p->osd_tip, NULL);
+  gtk_window_set_title (GTK_WINDOW (p->osd), "Brightness level");
+}
+
+/* Next to the middle of the icon, on the side away from the screen edge.
+ * xfce_panel_plugin_position_widget() does not fit here: it uses the minimum size, and the
+ * text of a tooltip can wrap, so its minimum size is not the size on the screen. */
+static void
+osd_show (Plugin *p)
+{
+  GdkWindow *window = gtk_widget_get_window (p->button);
+  GtkAllocation a;
+  GtkRequisition size;
+  GdkRectangle area;
+  gint x, y;
+
+  if (p->osd == NULL)
+    osd_build (p);
+  osd_update (p);
+
+  gdk_window_get_origin (window, &x, &y);
+  gtk_widget_get_allocation (p->button, &a);
+  gtk_widget_get_preferred_size (p->osd, NULL, &size);
+  gdk_monitor_get_geometry (gdk_display_get_monitor_at_window (gdk_screen_get_display (p->screen), window), &area);
+  x += a.x + (a.width - size.width) / 2;
+  y += a.y + (a.height - size.height) / 2;
+  switch (xfce_panel_plugin_arrow_type (p->panel))
+    {
+    case GTK_ARROW_UP:    y -= (a.height + size.height) / 2; break;
+    case GTK_ARROW_LEFT:  x -= (a.width + size.width) / 2; break;
+    case GTK_ARROW_RIGHT: x += (a.width + size.width) / 2; break;
+    default:              y += (a.height + size.height) / 2; break;
+    }
+  x = MAX (MIN (x, area.x + area.width - size.width), area.x);
+  y = MAX (MIN (y, area.y + area.height - size.height), area.y);
+  gtk_window_move (GTK_WINDOW (p->osd), x, y);
+  gtk_widget_show (p->osd);
+
+  if (p->osd_id != 0)
+    g_source_remove (p->osd_id);
+  p->osd_id = g_timeout_add (OSD_MS, osd_timeout, p);
+}
+
 /* ---------- popup and panel button ---------- */
 
 static void
@@ -752,6 +865,7 @@ button_pressed (GtkWidget *w, GdkEventButton *event, Plugin *p)
 {
   if (event->button != 1 || event->type != GDK_BUTTON_PRESS || (event->state & GDK_CONTROL_MASK))
     return FALSE;
+  osd_hide (p);
   if (p->window == NULL)
     popup_build (p);
   if (gtk_widget_get_visible (p->window))
@@ -777,11 +891,30 @@ button_scrolled (GtkWidget *w, GdkEventScroll *event, Plugin *p)
     {
       Monitor *m = l->data;
       if (m->value >= 0)
-        monitor_set (m, (m->target >= 0 ? m->target : m->value) + step);
+        monitor_set (m, monitor_level (m) + step);
       else
         monitor_run (m);
     }
+  /* The popup has its own numbers, in the same place. */
+  if (p->monitors != NULL && (p->window == NULL || !gtk_widget_get_visible (p->window)))
+    {
+      p->scrolled = TRUE;
+      gtk_widget_set_has_tooltip (p->button, FALSE);
+      osd_show (p);
+    }
   return TRUE;
+}
+
+static gboolean
+button_left (GtkWidget *w, GdkEventCrossing *event, Plugin *p)
+{
+  if (p->scrolled)
+    {
+      osd_hide (p);
+      p->scrolled = FALSE;
+      tooltip_update (p);
+    }
+  return FALSE;
 }
 
 static gboolean
@@ -802,6 +935,8 @@ plugin_free (XfcePanelPlugin *panel, Plugin *p)
     g_source_remove (p->preview_id);
   if (p->rescan_id != 0)
     g_source_remove (p->rescan_id);
+  osd_hide (p);
+  g_clear_object (&p->osd_tip);
   g_cancellable_cancel (p->cancel);
   g_object_unref (p->cancel);
   if (p->applied_k != NEUTRAL_K)
@@ -863,6 +998,7 @@ plugin_construct (XfcePanelPlugin *panel)
 
   g_signal_connect (p->button, "button-press-event", G_CALLBACK (button_pressed), p);
   g_signal_connect (p->button, "scroll-event", G_CALLBACK (button_scrolled), p);
+  g_signal_connect (p->button, "leave-notify-event", G_CALLBACK (button_left), p);
   g_signal_connect (panel, "size-changed", G_CALLBACK (size_changed), p);
   g_signal_connect (panel, "free-data", G_CALLBACK (plugin_free), p);
   p->screen_handler = g_signal_connect (p->screen, "monitors-changed", G_CALLBACK (screen_changed), p);
