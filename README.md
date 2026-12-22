@@ -26,7 +26,7 @@ XFCE can dim a laptop panel, but it has no slider for external monitors and no b
 - **One slider per monitor.** It changes the real backlight over DDC/CI, not just the picture.
 - **Change all monitors together** with a single checkbox.
 - **Scroll on the panel icon** to change every monitor by 5%, with the new level shown next to the icon.
-- **Night light** from 6000 K to 2500 K, with a 3-second preview while you move the slider.
+- **Night light** from 6000 K to 2500 K, with a preview while you drag the slider. It ends as soon as you let go.
 - **Schedule** with a 30-minute fade at both ends.
 - **Follows your icon theme.** The icon changes while the night light is active.
 - **Stays responsive.** Monitor commands run in the background, and only the newest value is sent during a drag.
