@@ -1,0 +1,209 @@
+/* Test the plugin without installing it: harness ./libbrightness.so OUTDIR
+ * Events are sent inside the process, so the real pointer is never used. */
+#include <math.h>
+#include <gtk/gtk.h>
+#include <gdk/gdkx.h>
+#include <X11/extensions/Xrandr.h>
+#include <gmodule.h>
+#include <libxfce4panel/libxfce4panel.h>
+
+typedef GtkWidget *(*Construct) (const gchar *, gint, const gchar *, const gchar *, gchar **, GdkScreen *);
+static const gchar *out;
+static gint failed;
+
+static void
+check (const gchar *what, gboolean ok)
+{
+  g_print ("%s  %s\n", ok ? "PASS" : "FAIL", what);
+  failed += !ok;
+}
+
+static void
+wait_ms (gint ms)
+{
+  gint64 end = g_get_monotonic_time () + ms * 1000;
+  while (g_get_monotonic_time () < end)
+    {
+      while (gtk_events_pending ())
+        gtk_main_iteration ();
+      g_usleep (5000);
+    }
+}
+
+static void
+find (GtkWidget *w, gpointer data)
+{
+  gpointer *q = data;
+  if (g_type_is_a (G_OBJECT_TYPE (w), GPOINTER_TO_SIZE (q[0])))
+    q[1] = g_list_append (q[1], w);
+  if (GTK_IS_CONTAINER (w))
+    gtk_container_forall (GTK_CONTAINER (w), find, data);
+}
+
+static GList *
+all (GtkWidget *root, GType type)
+{
+  gpointer q[2] = { GSIZE_TO_POINTER (type), NULL };
+  find (root, q);
+  return q[1];
+}
+
+static void
+snapshot (GtkWidget *w, const gchar *name)
+{
+  gint width = gtk_widget_get_allocated_width (w), height = gtk_widget_get_allocated_height (w);
+  cairo_surface_t *s = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, width, height);
+  cairo_t *cr = cairo_create (s);
+  g_autofree gchar *file = g_build_filename (out, name, NULL);
+  gtk_widget_draw (w, cr);
+  cairo_destroy (cr);
+  cairo_surface_write_to_png (s, file);
+  cairo_surface_destroy (s);
+}
+
+static gint
+bus (gint n)
+{
+  g_autofree gchar *name = g_strdup_printf ("bus%d", n), *file = g_build_filename (out, name, NULL), *text = NULL;
+  return g_file_get_contents (file, &text, NULL, NULL) ? atoi (text) : -1;
+}
+
+/* Blue channel at full white on the first active CRTC, 0..1. */
+static gdouble
+blue (void)
+{
+  Display *d = GDK_DISPLAY_XDISPLAY (gdk_display_get_default ());
+  XRRScreenResources *r = XRRGetScreenResourcesCurrent (d, DefaultRootWindow (d));
+  gdouble v = -1;
+  for (gint i = 0; i < r->ncrtc && v < 0; i++)
+    {
+      XRRCrtcInfo *c = XRRGetCrtcInfo (d, r, r->crtcs[i]);
+      if (c->mode != None)
+        {
+          XRRCrtcGamma *g = XRRGetCrtcGamma (d, r->crtcs[i]);
+          v = g->blue[g->size - 1] / 65535.0;
+          XRRFreeGamma (g);
+        }
+      XRRFreeCrtcInfo (c);
+    }
+  XRRFreeScreenResources (r);
+  return v;
+}
+
+static void
+click (GtkWidget *b)
+{
+  GdkEvent *e = gdk_event_new (GDK_BUTTON_PRESS);
+  e->button.window = g_object_ref (gtk_widget_get_window (b));
+  e->button.button = 1;
+  gdk_event_set_device (e, gdk_seat_get_pointer (gdk_display_get_default_seat (gdk_display_get_default ())));
+  gtk_widget_event (b, e);
+  gdk_event_free (e);
+}
+
+static void
+scroll (GtkWidget *b, GdkScrollDirection dir)
+{
+  GdkEvent *e = gdk_event_new (GDK_SCROLL);
+  e->scroll.window = g_object_ref (gtk_widget_get_window (b));
+  e->scroll.direction = dir;
+  gtk_widget_event (b, e);
+  gdk_event_free (e);
+}
+
+static GtkWidget *
+popup (void)
+{
+  GList *l = gtk_window_list_toplevels ();
+  for (; l != NULL; l = l->next)
+    if (g_strcmp0 (gtk_window_get_title (l->data), "Brightness") == 0)
+      return l->data;
+  return NULL;
+}
+
+int
+main (int argc, char **argv)
+{
+  Construct make;
+  gtk_init (&argc, &argv);
+  out = argv[2];
+  GModule *mod = g_module_open (argv[1], G_MODULE_BIND_LOCAL);
+  if (mod == NULL || !g_module_symbol (mod, "xfce_panel_module_construct", (gpointer *) &make))
+    g_error ("%s", g_module_error ());
+
+  GtkWidget *win = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+  GtkWidget *plugin = make ("brightness", 9999, "Brightness", "", NULL, gdk_screen_get_default ());
+  gtk_container_add (GTK_CONTAINER (win), plugin);
+  gtk_widget_show (plugin);
+  gtk_widget_show (win);
+  wait_ms (1500);
+
+  GtkWidget *b = all (plugin, GTK_TYPE_TOGGLE_BUTTON)->data;
+  g_print ("tooltip:\n%s\n", gtk_widget_get_tooltip_text (b));
+  click (b);
+  wait_ms (1000);
+  GtkWidget *p = popup ();
+  check ("click opens the popup", p != NULL && gtk_widget_get_visible (p));
+  GList *scales = all (p, GTK_TYPE_SCALE), *checks = all (p, GTK_TYPE_CHECK_BUTTON);
+  GtkWidget *sw = all (p, GTK_TYPE_SWITCH)->data;
+  check ("two monitor sliders and one warmth slider", g_list_length (scales) == 3);
+  GtkRange *s1 = scales->data, *s2 = scales->next->data, *warmth = scales->next->next->data;
+  check ("sliders show the read values 70 and 40", gtk_range_get_value (s1) == 70 && gtk_range_get_value (s2) == 40);
+  GList *times = all (p, GTK_TYPE_SPIN_BUTTON);
+  GtkAllocation a;
+  PangoRectangle ink;
+  gtk_widget_get_allocation (times->data, &a);
+  pango_layout_get_pixel_extents (gtk_entry_get_layout (times->data), &ink, NULL);
+  GdkRectangle area;
+  gtk_entry_get_text_area (times->data, &area);
+  g_print ("time '%s' '%s', widget %d px, text area %d px, text %d px\n", gtk_entry_get_text (times->data),
+           gtk_entry_get_text (times->next->data), a.width, area.width, ink.width);
+  check ("times read 18:00 and 06:00 and fit", !g_strcmp0 (gtk_entry_get_text (times->data), "18:00")
+         && !g_strcmp0 (gtk_entry_get_text (times->next->data), "06:00") && area.width >= ink.width);
+  snapshot (p, "popup-day.png");
+
+  for (gint v = 69; v >= 25; v--)       /* a drag */
+    {
+      gtk_range_set_value (s1, v);
+      wait_ms (10);
+    }
+  wait_ms (1200);
+  check ("dragging slider 1 to 25 sets only monitor 1", bus (6) == 25 && bus (11) == 40);
+  gtk_toggle_button_set_active (checks->data, TRUE);
+  gtk_range_set_value (s2, 55);
+  wait_ms (1000);
+  check ("together: both monitors at 55", bus (6) == 55 && bus (11) == 55 && gtk_range_get_value (s1) == 55);
+
+  scroll (b, GDK_SCROLL_UP);
+  scroll (b, GDK_SCROLL_UP);
+  scroll (b, GDK_SCROLL_DOWN);
+  scroll (b, GDK_SCROLL_UP);
+  wait_ms (1200);
+  check ("scroll on the icon: +10", bus (6) == 65 && bus (11) == 65 && gtk_range_get_value (s2) == 65);
+
+  gdouble before = blue ();
+  gtk_toggle_button_set_active (checks->next->data, FALSE);   /* no schedule */
+  gtk_switch_set_active (GTK_SWITCH (sw), TRUE);
+  wait_ms (300);
+  g_print ("blue: %.3f -> %.3f\n", before, blue ());
+  check ("night light lowers blue", before > 0.99 && blue () < 0.85);
+  snapshot (p, "popup-night.png");
+  snapshot (plugin, "icon-night.png");
+  gtk_switch_set_active (GTK_SWITCH (sw), FALSE);
+  wait_ms (200);
+  check ("switching off restores the colours", blue () > 0.99);
+  gtk_range_set_value (warmth, 6000);
+  wait_ms (200);
+  check ("moving the warmth slider previews it", blue () < 0.6);
+  wait_ms (4000);
+  check ("the preview ends by itself", blue () > 0.99);
+
+  click (b);
+  wait_ms (300);
+  check ("a second click closes the popup", !gtk_widget_get_visible (p));
+  gtk_switch_set_active (GTK_SWITCH (sw), TRUE);
+  g_signal_emit_by_name (plugin, "free-data");
+  check ("removing the plugin restores the colours", blue () > 0.99);
+  g_print ("%d failed\n", failed);
+  return failed != 0;
+}

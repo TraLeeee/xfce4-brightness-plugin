@@ -1,0 +1,9 @@
+#!/bin/bash
+# Stand-in for ddcutil: keeps one value per bus in $FAKE_DIR and logs every call.
+echo "$*" >> "$FAKE_DIR/log"
+f="$FAKE_DIR/bus$2"; [ -f "$f" ] || echo 70 > "$f"
+sleep 0.2
+case "$*" in
+  *getvcp*) echo "VCP 10 C $(cat "$f") 100" ;;
+  *setvcp*) echo "${@: -1}" > "$f" ;;
+esac
