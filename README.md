@@ -28,7 +28,7 @@ XFCE can dim a laptop panel, but it has no slider for external monitors and no b
 - **Change all monitors together** with a single checkbox.
 - **Scroll on the panel icon** to change every monitor by 5%, with the new level shown next to the icon.
 - **Night light** from 6000 K to 2500 K, with a preview while you drag the slider. It ends as soon as you let go.
-- **Schedule** with a 30-minute fade at both ends.
+- **Schedule** with a short fade when it starts and ends.
 - **Follows your icon theme.** The icon changes while the night light is active.
 - **Stays responsive.** Monitor commands run in the background, and only the newest value is sent during a drag.
 - **Leaves remote sessions alone.** The plugin hides itself under XRDP.
@@ -157,7 +157,7 @@ The plugin runs in its own process, so a crash does not take the panel down.
 
 ```bash
 make                       # build libbrightness.so
-tests/run.sh /tmp/out      # run the UI tests without installing
+tests/run.sh /tmp/out      # run the schedule and UI tests without installing
 ```
 
 The tests load the plugin into a normal window and use a fake `ddcutil`, so your brightness does not change. The screen colours do change for a few seconds. The tests expect two connected monitors on I²C buses 6 and 11, so adjust `tests/harness.c` and `tests/run.sh` to your own setup.
@@ -167,7 +167,7 @@ The tests load the plugin into a normal window and use a fake `ddcutil`, so your
 | `brightness.c` | The plugin |
 | `brightness.desktop` | Plugin entry for the panel |
 | `install.sh` | Installer and uninstaller for Arch Linux |
-| `tests/` | Test harness and fake `ddcutil` |
+| `tests/` | Schedule test, UI test harness and fake `ddcutil` |
 
 Bug reports and pull requests are welcome. For a monitor problem, please include the output of `ddcutil detect`, with serial numbers removed.
 

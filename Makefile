@@ -10,6 +10,10 @@ libbrightness.so: brightness.c
 tests/harness: tests/harness.c
 	$(CC) $(CFLAGS) -o $@ $< $(LIBS) $(shell pkg-config --libs gmodule-2.0)
 
+# Includes brightness.c, with a fake clock and a fake screen.
+tests/schedule: tests/schedule.c brightness.c
+	$(CC) $(CFLAGS) -o $@ $< $(LIBS)
+
 clean:
-	rm -f libbrightness.so tests/harness
+	rm -f libbrightness.so tests/harness tests/schedule
 .PHONY: clean

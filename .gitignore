@@ -1,6 +1,7 @@
 # Build output
 libbrightness.so
 tests/harness
+tests/schedule
 
 # Panel layout backups written by install.sh
 *.bak
