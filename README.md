@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/TraLeeee/xfce4-brightness-plugin/tags"><img src="https://img.shields.io/github/v/tag/TraLeeee/xfce4-brightness-plugin?sort=semver&amp;label=Version" alt="Latest version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/XFCE-4.20-2284F2" alt="Desktop: XFCE 4.20">
   <img src="https://img.shields.io/badge/Display-X11-orange" alt="Display server: X11">
