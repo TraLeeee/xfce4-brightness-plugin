@@ -17,7 +17,8 @@
 #define NEUTRAL_K 6500
 #define MIN_K 2500
 #define MAX_K 6000
-#define RAMP_MIN 30      /* fade length at both ends of the schedule, in minutes */
+#define FADE_MS 4500     /* colour change when the schedule starts or ends */
+#define FADE_STEP_MS 50
 #define SCROLL_STEP 5
 #define OSD_MS 1500      /* how long the level stays visible after the last scroll step */
 
@@ -48,17 +49,20 @@ struct _Plugin {
   GCancellable *cancel;
   gboolean linked, night, sched;
   gint temp, from_min, to_min;
-  gint applied_k;        /* last gamma temperature set by us */
+  gint target_k;         /* wanted temperature, this is the one to show to the user */
+  gint applied_k;        /* last gamma temperature set by us, differs from target_k during a fade */
+  gint fade_from;        /* temperature at the start of the fade */
+  gint64 fade_start;
   gboolean preview;      /* the warmth slider is held: show its colour */
   gboolean updating;
   gboolean scrolled;     /* the pointer has scrolled on the icon and is still there */
-  guint tick_id, rescan_id, osd_id;
+  guint tick_id, rescan_id, osd_id, fade_id;
   gulong screen_handler;
   GdkScreen *screen;
 };
 
 static void monitor_run (Monitor *m);
-static void night_apply (Plugin *p, gboolean force);
+static void night_apply (Plugin *p, gboolean fade);
 
 /* ---------- monitors ---------- */
 
@@ -245,8 +249,8 @@ tooltip_update (Plugin *p)
       else
         g_string_append_printf (s, "Monitor %d: unknown\n", n);
     }
-  if (p->applied_k != NEUTRAL_K)
-    g_string_append_printf (s, "Night light: %d K", p->applied_k);
+  if (p->target_k != NEUTRAL_K)
+    g_string_append_printf (s, "Night light: %d K", p->target_k);
   else
     g_string_append (s, p->night ? "Night light: waiting" : "Night light: off");
   gtk_widget_set_tooltip_text (p->button, s->str);
@@ -506,7 +510,7 @@ rescan (gpointer data)
   p->monitors = fresh;
   monitors_build (p);
   monitors_read (p);
-  night_apply (p, TRUE);
+  night_apply (p, FALSE);
   return G_SOURCE_REMOVE;
 }
 
@@ -567,20 +571,12 @@ gamma_set (Plugin *p, gint kelvin)
   gdk_x11_display_error_trap_pop_ignored (display);
 }
 
-/* How much of the night colour to use at a given minute of the day: 0..1. */
-static gdouble
-night_factor (gint now, gint from, gint to)
+static gboolean
+in_schedule (gint now, gint from, gint to)
 {
   gint len = (to - from + 1440) % 1440;
   gint pos = (now - from + 1440) % 1440;
-  gdouble ramp;
-
-  if (len == 0)
-    return 1;             /* same start and end: the whole day */
-  if (pos >= len)
-    return 0;
-  ramp = MIN (RAMP_MIN, len / 2.0);
-  return CLAMP (MIN ((pos + 1) / ramp, (len - pos) / ramp), 0, 1);
+  return len == 0 || pos < len;   /* same start and end: the whole day */
 }
 
 static gint
@@ -599,26 +595,66 @@ night_info_update (Plugin *p)
     return;
   if (!p->night)
     text = g_strdup ("Off");
-  else if (p->applied_k != NEUTRAL_K)
-    text = g_strdup_printf ("On, %d K", p->applied_k);
+  else if (p->target_k != NEUTRAL_K)
+    text = g_strdup_printf ("On, %d K", p->target_k);
   else
     text = g_strdup_printf ("Starts at %02d:%02d", p->from_min / 60, p->from_min % 60);
   gtk_label_set_text (GTK_LABEL (p->night_info), text);
   gtk_widget_set_sensitive (p->sched_row, p->sched);
 }
 
+/* While active, set it again on every call: a mode change resets the gamma.
+ * While neutral, set it only once, to leave other gamma tools alone. */
 static void
-night_apply (Plugin *p, gboolean force)
+colour_set (Plugin *p, gint k)
 {
-  gdouble f = !p->night ? 0 : !p->sched ? 1 : night_factor (now_minutes (), p->from_min, p->to_min);
-  gint k = p->preview ? p->temp : (gint) lround (NEUTRAL_K - f * (NEUTRAL_K - p->temp));
-
-  /* While active, set it again on every tick: a mode change resets the gamma.
-   * While neutral, set it only once, to leave other gamma tools alone. */
   if (k != NEUTRAL_K || p->applied_k != NEUTRAL_K)
-    if (force || k != p->applied_k || k != NEUTRAL_K)
-      gamma_set (p, k);
+    gamma_set (p, k);
   p->applied_k = k;
+}
+
+static void
+fade_stop (Plugin *p)
+{
+  if (p->fade_id != 0)
+    g_source_remove (p->fade_id);
+  p->fade_id = 0;
+}
+
+static gboolean
+fade_step (gpointer data)
+{
+  Plugin *p = data;
+  gdouble f = MIN ((g_get_monotonic_time () - p->fade_start) / (FADE_MS * 1000.0), 1);
+
+  colour_set (p, p->fade_from + (gint) lround (f * (p->target_k - p->fade_from)));
+  if (f < 1)
+    return G_SOURCE_CONTINUE;
+  p->fade_id = 0;
+  return G_SOURCE_REMOVE;
+}
+
+/* fade: change the colour slowly. Only for changes that the user did not make just now. */
+static void
+night_apply (Plugin *p, gboolean fade)
+{
+  gboolean on = p->night && (!p->sched || in_schedule (now_minutes (), p->from_min, p->to_min));
+  gint k = on || p->preview ? p->temp : NEUTRAL_K;
+
+  /* A fade that already goes to this colour can go on. */
+  if (p->fade_id == 0 || k != p->target_k)
+    {
+      fade_stop (p);
+      if (fade && k != p->applied_k)
+        {
+          p->fade_from = p->applied_k;
+          p->fade_start = g_get_monotonic_time ();
+          p->fade_id = g_timeout_add (FADE_STEP_MS, fade_step, p);
+        }
+      else
+        colour_set (p, k);
+    }
+  p->target_k = k;
   gtk_image_set_from_icon_name (GTK_IMAGE (p->icon),
                                 k != NEUTRAL_K ? "night-light-symbolic" : "display-brightness-symbolic",
                                 GTK_ICON_SIZE_MENU);
@@ -629,7 +665,7 @@ night_apply (Plugin *p, gboolean force)
 static gboolean
 tick (gpointer data)
 {
-  night_apply (data, FALSE);
+  night_apply (data, TRUE);
   return G_SOURCE_CONTINUE;
 }
 
@@ -932,6 +968,7 @@ plugin_free (XfcePanelPlugin *panel, Plugin *p)
   g_source_remove (p->tick_id);
   if (p->rescan_id != 0)
     g_source_remove (p->rescan_id);
+  fade_stop (p);
   osd_hide (p);
   g_clear_object (&p->osd_tip);
   g_cancellable_cancel (p->cancel);
@@ -968,7 +1005,7 @@ plugin_construct (XfcePanelPlugin *panel)
   p->panel = panel;
   p->screen = gtk_widget_get_screen (GTK_WIDGET (panel));
   p->cancel = g_cancellable_new ();
-  p->applied_k = NEUTRAL_K;
+  p->target_k = p->applied_k = NEUTRAL_K;
   p->sched = TRUE;
   p->temp = 4500;
   p->from_min = 18 * 60;
