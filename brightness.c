@@ -49,9 +49,10 @@ struct _Plugin {
   gboolean linked, night, sched;
   gint temp, from_min, to_min;
   gint applied_k;        /* last gamma temperature set by us */
-  gboolean preview, updating;
+  gboolean preview;      /* the warmth slider is held: show its colour */
+  gboolean updating;
   gboolean scrolled;     /* the pointer has scrolled on the icon and is still there */
-  guint tick_id, preview_id, rescan_id, osd_id;
+  guint tick_id, rescan_id, osd_id;
   gulong screen_handler;
   GdkScreen *screen;
 };
@@ -632,14 +633,13 @@ tick (gpointer data)
   return G_SOURCE_CONTINUE;
 }
 
+/* Show the colour while the slider is held, even if the night light is off. */
 static gboolean
-preview_end (gpointer data)
+warmth_button (GtkWidget *w, GdkEventButton *event, Plugin *p)
 {
-  Plugin *p = data;
-  p->preview_id = 0;
-  p->preview = FALSE;
+  p->preview = event->type != GDK_BUTTON_RELEASE;
   night_apply (p, FALSE);
-  return G_SOURCE_REMOVE;
+  return FALSE;
 }
 
 static void
@@ -675,11 +675,6 @@ warmth_changed (GtkRange *range, Plugin *p)
   p->temp = MIN_K + MAX_K - (gint) lround (gtk_range_get_value (range) / 100) * 100;
   if (p->conf != NULL)
     xfconf_channel_set_int (p->conf, "/temperature", p->temp);
-  /* Show the colour for 3 seconds, even outside the schedule. */
-  p->preview = TRUE;
-  if (p->preview_id != 0)
-    g_source_remove (p->preview_id);
-  p->preview_id = g_timeout_add_seconds (3, preview_end, p);
   night_apply (p, FALSE);
 }
 
@@ -805,6 +800,8 @@ static void
 popup_hidden (GtkWidget *w, Plugin *p)
 {
   gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (p->button), FALSE);
+  p->preview = FALSE;    /* closed during a drag: the release may never come */
+  night_apply (p, FALSE);
 }
 
 static void
@@ -841,6 +838,8 @@ popup_build (Plugin *p)
   g_signal_connect (p->warmth, "format-value", G_CALLBACK (warmth_format), NULL);
   gtk_range_set_value (GTK_RANGE (p->warmth), MIN_K + MAX_K - p->temp);
   g_signal_connect (p->warmth, "value-changed", G_CALLBACK (warmth_changed), p);
+  g_signal_connect (p->warmth, "button-press-event", G_CALLBACK (warmth_button), p);
+  g_signal_connect (p->warmth, "button-release-event", G_CALLBACK (warmth_button), p);
   gtk_container_add (GTK_CONTAINER (box), p->warmth);
 
   p->sched_check = gtk_check_button_new_with_label ("Only at these hours");
@@ -931,8 +930,6 @@ plugin_free (XfcePanelPlugin *panel, Plugin *p)
 {
   g_signal_handler_disconnect (p->screen, p->screen_handler);
   g_source_remove (p->tick_id);
-  if (p->preview_id != 0)
-    g_source_remove (p->preview_id);
   if (p->rescan_id != 0)
     g_source_remove (p->rescan_id);
   osd_hide (p);

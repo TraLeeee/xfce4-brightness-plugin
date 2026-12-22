@@ -101,6 +101,50 @@ click (GtkWidget *b)
   gdk_event_free (e);
 }
 
+/* A mouse event on a slider, at a fraction of its width, through the normal GTK event path. */
+static void
+mouse (GtkWidget *scale, GdkEventType type, gdouble where)
+{
+  GdkEvent *e = gdk_event_new (type);
+  GdkWindow *win = NULL;
+  gpointer owner;
+  gdouble x, y;
+  gint ox, oy;
+
+  for (GList *l = gdk_window_peek_children (gtk_widget_get_window (scale)); l != NULL; l = l->next)
+    {
+      gdk_window_get_user_data (l->data, &owner);
+      if (owner == scale)
+        win = l->data;
+    }
+  if (win == NULL)
+    g_error ("the slider has no event window");
+  x = gdk_window_get_width (win) * where;
+  y = gdk_window_get_height (win) / 2.0;
+  gdk_window_get_origin (win, &ox, &oy);
+  e->any.window = g_object_ref (win);
+  if (type == GDK_MOTION_NOTIFY)
+    {
+      e->motion.x = x;
+      e->motion.y = y;
+      e->motion.x_root = ox + x;
+      e->motion.y_root = oy + y;
+      e->motion.state = GDK_BUTTON1_MASK;
+    }
+  else
+    {
+      e->button.button = 1;
+      e->button.x = x;
+      e->button.y = y;
+      e->button.x_root = ox + x;
+      e->button.y_root = oy + y;
+      e->button.state = type == GDK_BUTTON_RELEASE ? GDK_BUTTON1_MASK : 0;
+    }
+  gdk_event_set_device (e, gdk_seat_get_pointer (gdk_display_get_default_seat (gdk_display_get_default ())));
+  gtk_main_do_event (e);
+  gdk_event_free (e);
+}
+
 static void
 scroll (GtkWidget *b, GdkScrollDirection dir)
 {
@@ -217,15 +261,26 @@ main (int argc, char **argv)
   gtk_switch_set_active (GTK_SWITCH (sw), FALSE);
   wait_ms (200);
   check ("switching off restores the colours", blue () > 0.99);
-  gtk_range_set_value (warmth, 6000);
+  mouse (GTK_WIDGET (warmth), GDK_BUTTON_PRESS, 0.5);
+  mouse (GTK_WIDGET (warmth), GDK_MOTION_NOTIFY, 0.6);
+  wait_ms (50);
+  gdouble mid = blue ();
+  mouse (GTK_WIDGET (warmth), GDK_MOTION_NOTIFY, 0.75);
+  wait_ms (50);
+  g_print ("drag: blue %.3f -> %.3f\n", mid, blue ());
+  check ("dragging the warmth slider follows the pointer", mid < 0.9 && blue () < mid);
+  mouse (GTK_WIDGET (warmth), GDK_BUTTON_RELEASE, 0.75);
+  check ("letting go ends the preview at once", blue () > 0.99);
   wait_ms (200);
-  check ("moving the warmth slider previews it", blue () < 0.6);
-  wait_ms (4000);
-  check ("the preview ends by itself", blue () > 0.99);
+  check ("and it stays off", blue () > 0.99);
 
+  mouse (GTK_WIDGET (warmth), GDK_BUTTON_PRESS, 0.7);
+  wait_ms (200);
+  check ("the preview is on again", blue () < 0.6);
   click (b);
-  wait_ms (300);
+  wait_ms (100);
   check ("a second click closes the popup", !gtk_widget_get_visible (p));
+  check ("closing the popup during a drag ends the preview", blue () > 0.99);
 
   check ("no level before scrolling", osd () == NULL);
   scroll (b, GDK_SCROLL_UP);
