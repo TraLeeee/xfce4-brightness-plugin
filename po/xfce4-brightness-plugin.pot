@@ -1,0 +1,124 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the xfce4-brightness-plugin package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: xfce4-brightness-plugin\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-23 13:55+0700\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: src/monitor.c:141
+#, c-format
+msgid ""
+"No permission for %s. Log out and in again. If that does not help, add your "
+"user to the %s group."
+msgstr ""
+
+#: src/monitor.c:143
+#, c-format
+msgid ""
+"No permission for %s. Log out and in again. If that does not help, the udev "
+"rule of ddcutil is missing."
+msgstr ""
+
+#: src/monitor.c:154
+msgid "This output has no DDC/CI bus."
+msgstr ""
+
+#: src/monitor.c:158
+msgid "The i2c-dev kernel module is not loaded."
+msgstr ""
+
+#: src/monitor.c:198
+msgid "No answer. Is the monitor on, with DDC/CI enabled in its menu?"
+msgstr ""
+
+#: src/monitor.c:253
+msgid "Cannot run ddcutil. Is it installed?"
+msgstr ""
+
+#: src/popup.c:47
+msgid "Reading…"
+msgstr ""
+
+#: src/popup.c:114
+msgid "No monitor found."
+msgstr ""
+
+#. Monitor 1 · DELL U2415
+#: src/popup.c:121
+#, c-format
+msgid "Monitor %d  ·  %s"
+msgstr ""
+
+#: src/popup.c:144
+msgid "Change all monitors together"
+msgstr ""
+
+#: src/popup.c:164
+msgid "Off"
+msgstr ""
+
+#: src/popup.c:166
+#, c-format
+msgid "On, %d K"
+msgstr ""
+
+#: src/popup.c:168
+#, c-format
+msgid "Starts at %02d:%02d"
+msgstr ""
+
+#: src/popup.c:222
+#, c-format
+msgid "%d K"
+msgstr ""
+
+#: src/popup.c:374
+msgid "Night light"
+msgstr ""
+
+#: src/popup.c:386
+msgid "Warmth: further right is warmer"
+msgstr ""
+
+#: src/popup.c:394
+msgid "Only at these hours"
+msgstr ""
+
+#. between the two times: 18:00 to 06:00
+#: src/popup.c:402
+msgid "to"
+msgstr ""
+
+#: src/tooltip.c:22 src/tooltip.c:47
+#, c-format
+msgid "Monitor %d: "
+msgstr ""
+
+#: src/tooltip.c:26 src/tooltip.c:51
+msgid "unknown"
+msgstr ""
+
+#: src/tooltip.c:54
+#, c-format
+msgid "Night light: %d K"
+msgstr ""
+
+#: src/tooltip.c:56
+msgid "Night light: waiting"
+msgstr ""
+
+#: src/tooltip.c:56
+msgid "Night light: off"
+msgstr ""

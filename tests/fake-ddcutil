@@ -1,8 +1,12 @@
 #!/bin/bash
-# Stand-in for ddcutil: keeps one value per bus in $FAKE_DIR and logs every call.
+# Stand-in for ddcutil: keeps one value per monitor in $FAKE_DIR and logs every call.
+# The second argument is what picks the monitor: a bus number, or an EDID, of which the start
+# is enough here and a file name cannot hold more.
+# While $FAKE_DIR/fail is there, it fails like a monitor that does not answer.
 echo "$*" >> "$FAKE_DIR/log"
-f="$FAKE_DIR/bus$2"; [ -f "$f" ] || echo 70 > "$f"
+f="$FAKE_DIR/bus${2:0:40}"; [ -f "$f" ] || echo 70 > "$f"
 sleep 0.2
+[ ! -e "$FAKE_DIR/fail" ] || exit 1
 case "$*" in
   *getvcp*) echo "VCP 10 C $(cat "$f") 100" ;;
   *setvcp*) echo "${@: -1}" > "$f" ;;
