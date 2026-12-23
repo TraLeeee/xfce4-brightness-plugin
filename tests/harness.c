@@ -90,6 +90,13 @@ blue (void)
   return v;
 }
 
+/* The night light gives back the colours that were there, whatever they were. */
+static gboolean
+restored (gdouble start)
+{
+  return fabs (blue () - start) < 0.002;
+}
+
 static void
 click (GtkWidget *b)
 {
@@ -255,12 +262,12 @@ main (int argc, char **argv)
   gtk_switch_set_active (GTK_SWITCH (sw), TRUE);
   wait_ms (300);
   g_print ("blue: %.3f -> %.3f\n", before, blue ());
-  check ("night light lowers blue", before > 0.99 && blue () < 0.85);
+  check ("night light lowers blue", blue () < before * 0.85);
   snapshot (p, "popup-night.png");
   snapshot (plugin, "icon-night.png");
   gtk_switch_set_active (GTK_SWITCH (sw), FALSE);
   wait_ms (200);
-  check ("switching off restores the colours", blue () > 0.99);
+  check ("switching off restores the colours", restored (before));
   mouse (GTK_WIDGET (warmth), GDK_BUTTON_PRESS, 0.5);
   mouse (GTK_WIDGET (warmth), GDK_MOTION_NOTIFY, 0.6);
   wait_ms (50);
@@ -268,19 +275,19 @@ main (int argc, char **argv)
   mouse (GTK_WIDGET (warmth), GDK_MOTION_NOTIFY, 0.75);
   wait_ms (50);
   g_print ("drag: blue %.3f -> %.3f\n", mid, blue ());
-  check ("dragging the warmth slider follows the pointer", mid < 0.9 && blue () < mid);
+  check ("dragging the warmth slider follows the pointer", mid < before * 0.9 && blue () < mid);
   mouse (GTK_WIDGET (warmth), GDK_BUTTON_RELEASE, 0.75);
-  check ("letting go ends the preview at once", blue () > 0.99);
+  check ("letting go ends the preview at once", restored (before));
   wait_ms (200);
-  check ("and it stays off", blue () > 0.99);
+  check ("and it stays off", restored (before));
 
   mouse (GTK_WIDGET (warmth), GDK_BUTTON_PRESS, 0.7);
   wait_ms (200);
-  check ("the preview is on again", blue () < 0.6);
+  check ("the preview is on again", blue () < before * 0.6);
   click (b);
   wait_ms (100);
   check ("a second click closes the popup", !gtk_widget_get_visible (p));
-  check ("closing the popup during a drag ends the preview", blue () > 0.99);
+  check ("closing the popup during a drag ends the preview", restored (before));
 
   check ("no level before scrolling", osd () == NULL);
   scroll (b, GDK_SCROLL_UP);
@@ -316,7 +323,7 @@ main (int argc, char **argv)
   wait_ms (1000);
   gtk_switch_set_active (GTK_SWITCH (sw), TRUE);
   g_signal_emit_by_name (plugin, "free-data");
-  check ("removing the plugin restores the colours", blue () > 0.99);
+  check ("removing the plugin restores the colours", restored (before));
   g_print ("%d failed\n", failed);
   return failed != 0;
 }

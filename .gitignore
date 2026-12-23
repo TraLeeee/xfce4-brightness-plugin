@@ -1,5 +1,7 @@
 # Build output
+build/
 libbrightness.so
+tests/unit
 tests/harness
 tests/schedule
 
